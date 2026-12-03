@@ -212,6 +212,21 @@ fn write_report(mut report: Report, dir: &Path, redact: bool, extra: &[(&str, &[
         fs::write(dir.join(name), data)?;
     }
     println!("\nRapport écrit dans {}", dir.display());
+    let id = &report.identity;
+    println!("\nIdentité :");
+    for (k, v) in [
+        ("Fabricant", &id.manufacturer),
+        ("Modèle", &id.model),
+        ("Build installé", &id.build),
+        ("CSC", &id.csc),
+        ("Protocole Odin", &id.odin_protocol),
+    ] {
+        match v {
+            Some(v) => println!("  {k:<15} {:<16} ({})", v.value, v.source),
+            None => println!("  {k:<15} —"),
+        }
+    }
+    println!("\nConstats :");
     for f in &report.findings {
         println!("  [{:?}] {}", f.certainty, f.text);
     }
