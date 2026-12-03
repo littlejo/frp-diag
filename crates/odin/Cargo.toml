@@ -1,0 +1,15 @@
+[package]
+name = "frp-odin"
+description = "Client Odin en lecture seule (handshake, session, dump PIT)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+frp-transport = { path = "../transport" }
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+frp-pit = { path = "../pit" }
+serde_json.workspace = true

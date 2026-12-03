@@ -1,0 +1,20 @@
+[package]
+name = "frp-diag"
+description = "CLI de diagnostic en lecture seule pour appareils Samsung"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "frp-diag"
+path = "src/main.rs"
+
+[dependencies]
+frp-transport = { path = "../transport" }
+frp-detect = { path = "../detect" }
+frp-odin = { path = "../odin" }
+frp-pit = { path = "../pit" }
+frp-diag-core = { path = "../diag" }
+nusb.workspace = true
+clap.workspace = true
+serde_json.workspace = true

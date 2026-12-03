@@ -1,0 +1,10 @@
+{
+  "_comment": "SYNTHÉTIQUE — Android démarré (assistant de configuration), MTP + modem CDC ACM, ADB inactif.",
+  "bus": "1", "address": 7, "vendor_id": 1256, "product_id": 26720, "device_version": 1024,
+  "manufacturer": "SAMSUNG", "product": "SAMSUNG_Android", "serial": "R5CT000000X",
+  "interfaces": [
+    { "number": 0, "class": 6,  "subclass": 1, "protocol": 1, "name": "MTP" },
+    { "number": 1, "class": 2,  "subclass": 2, "protocol": 1, "name": "CDC Abstract Control Model (ACM)" },
+    { "number": 2, "class": 10, "subclass": 0, "protocol": 0, "name": "CDC ACM Data" }
+  ]
+}

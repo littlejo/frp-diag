@@ -1,0 +1,4 @@
+/target
+/reports
+*.pit
+!fixtures/**/*.pit

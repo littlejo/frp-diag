@@ -1,0 +1,9 @@
+{
+  "_comment": "SYNTHÉTIQUE — structure attendue d'après Heimdall/Thor (CDC ACM + CDC Data). À remplacer par `frp-diag list --json` sur l'A33 réel.",
+  "bus": "1", "address": 5, "vendor_id": 1256, "product_id": 26717, "device_version": 1048,
+  "manufacturer": "SAMSUNG", "product": "SAMSUNG USB", "serial": null,
+  "interfaces": [
+    { "number": 0, "class": 2,  "subclass": 2, "protocol": 1, "name": null },
+    { "number": 1, "class": 10, "subclass": 0, "protocol": 0, "name": null }
+  ]
+}

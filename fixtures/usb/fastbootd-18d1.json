@@ -1,0 +1,8 @@
+{
+  "_comment": "SYNTHÉTIQUE — fastbootd (userspace) annoncé avec le VID Google.",
+  "bus": "1", "address": 9, "vendor_id": 6353, "product_id": 20192, "device_version": 1024,
+  "manufacturer": "samsung", "product": "fastbootd", "serial": "R5CT000000X",
+  "interfaces": [
+    { "number": 0, "class": 255, "subclass": 66, "protocol": 3, "name": "fastboot" }
+  ]
+}

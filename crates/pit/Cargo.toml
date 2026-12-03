@@ -1,0 +1,10 @@
+[package]
+name = "frp-pit"
+description = "Parseur de table de partitions Samsung (PIT)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true

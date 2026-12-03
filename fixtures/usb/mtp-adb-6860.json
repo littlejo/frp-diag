@@ -1,0 +1,11 @@
+{
+  "_comment": "SYNTHÉTIQUE — Android démarré avec débogage USB actif.",
+  "bus": "1", "address": 8, "vendor_id": 1256, "product_id": 26720, "device_version": 1024,
+  "manufacturer": "SAMSUNG", "product": "SAMSUNG_Android", "serial": "R5CT000000X",
+  "interfaces": [
+    { "number": 0, "class": 6,   "subclass": 1,  "protocol": 1, "name": "MTP" },
+    { "number": 1, "class": 2,   "subclass": 2,  "protocol": 1, "name": null },
+    { "number": 2, "class": 10,  "subclass": 0,  "protocol": 0, "name": null },
+    { "number": 3, "class": 255, "subclass": 66, "protocol": 1, "name": "ADB Interface" }
+  ]
+}

@@ -1,0 +1,13 @@
+[package]
+name = "frp-detect"
+description = "Énumération USB et classification du mode d'un appareil Samsung"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+nusb.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
