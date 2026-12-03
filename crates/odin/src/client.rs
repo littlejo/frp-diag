@@ -145,15 +145,21 @@ impl<T: Transport> OdinClient<T> {
         self.write("DVIF", b"DVIF", CONTROL_TIMEOUT)?;
         self.state = State::DvifQueried;
         let mut out = Vec::new();
-        // La réponse peut arriver en plusieurs transferts ; on lit jusqu'au
-        // délai ou jusqu'à deux marqueurs « @# » fermants.
+        // Observé sur SM-A336B : un seul transfert « @#…@# ». samsung-docs évoque
+        // un second segment possible : une fois un segment fermé, on attend
+        // brièvement une suite éventuelle au lieu du délai complet.
+        let mut timeout = DVIF_TIMEOUT;
         loop {
-            match self.t.read(2048, DVIF_TIMEOUT) {
+            match self.t.read(2048, timeout) {
                 Ok(chunk) if chunk.is_empty() => break,
                 Ok(chunk) => {
                     out.extend_from_slice(&chunk);
-                    if out.len() > 8192 || String::from_utf8_lossy(&out).matches("@#").count() >= 4 {
+                    if out.len() > 8192 {
                         break;
+                    }
+                    let text = String::from_utf8_lossy(&out);
+                    if text.matches("@#").count() >= 2 && text.trim_end_matches('\0').ends_with("@#") {
+                        timeout = ZLP_TIMEOUT;
                     }
                 }
                 Err(TransportError::Timeout(_)) if !out.is_empty() => break,

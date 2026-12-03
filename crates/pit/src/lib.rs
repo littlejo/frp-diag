@@ -72,7 +72,7 @@ impl PitEntry {
     }
 
     pub fn device_type_name(&self) -> &'static str {
-        // Table v2 de samsung-docs ; UFS non documenté, d'où « ? » au-delà.
+        // Table v2 de samsung-docs (0‑5). 8 observé sur Galaxy A33 (stockage UFS) : non documenté.
         match self.device_type {
             0 => "OneNAND",
             1 => "NAND",
@@ -80,6 +80,7 @@ impl PitEntry {
             3 => "SPI",
             4 => "IDE",
             5 => "NAND x16",
+            8 => "UFS?",
             _ => "?",
         }
     }
@@ -334,5 +335,29 @@ mod tests {
     #[test]
     fn rejects_short_input() {
         assert_eq!(parse(&[0; 4]).unwrap_err(), PitError::TooShort(4));
+    }
+}
+
+#[cfg(test)]
+mod real_capture {
+    use super::*;
+
+    /// PIT lue sur un Galaxy A33 SM-A336B réel (frp-diag probe, 2026-12-03).
+    #[test]
+    fn real_a33_pit() {
+        let pit = parse(include_bytes!("../../../fixtures/pit/real-a33-sm-a336b.pit")).unwrap();
+        assert_eq!(pit.total_len, 8192);
+        assert_eq!(pit.entry_count, 48);
+        assert_eq!(pit.gang_name, "COM_TAR2");
+        assert_eq!(pit.project_name, "S5E9925");
+        let persistent = pit.entries.iter().find(|e| e.partition_name == "PERSISTENT").unwrap();
+        assert_eq!((persistent.identifier, persistent.block_count), (20, 128));
+        assert!(pit.entries.iter().any(|e| e.partition_name == "STEADY"));
+        assert!(pit.entries.iter().all(|e| e.device_type == 8));
+        let s = pit.signer.unwrap();
+        assert_eq!(s.model_name, "SM-A336B_EUR_XX_EKEY0");
+        assert_eq!(s.version_name, "A336BXXU4CWB2");
+        assert_eq!(s.kill_switch_magic, "frp");
+        assert_eq!(s.binary_name, "pit");
     }
 }

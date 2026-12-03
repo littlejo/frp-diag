@@ -21,12 +21,15 @@ crates/
 │               client.rs : automate d'état (Fresh → Handshaken → InSession → Closed)
 │               info.rs   : parseurs DVIF et devinfo 0x69 (expérimentaux)
 │               probe.rs  : séquence de reconnaissance complète
+├── mtp/        MTP/PTP : seule opération encodable = GetDeviceInfo (0x1001)
 ├── pit/        parseur PIT (en-tête, entrées, bloc signataire)
 ├── diag/       (frp-diag-core) rapport, constats qualifiés, décodage firmware, Markdown
 └── cli/        binaire frp-diag (clap)
 fixtures/
-├── usb/        descripteurs USB (JSON) — synthétiques pour l'instant
-└── odin/       transcripts de sessions — rejoués par crates/odin/tests/fixtures.rs
+├── usb/        descripteurs USB (JSON) — synthétiques et réels (real-*, Galaxy A33)
+├── odin/       transcripts Odin — rejoués par crates/odin/tests/fixtures.rs
+├── mtp/        transcript MTP GetDeviceInfo réel — rejoué par crates/mtp/tests/
+└── pit/        PIT réelle du Galaxy A33
 ```
 
 Garanties de lecture seule :
@@ -45,7 +48,9 @@ Garanties de lecture seule :
 | `frp-diag list [--all] [--json]` | Aucune (sysfs) |
 | `frp-diag report [--out DIR] [--redact]` | Aucune |
 | `frp-diag probe [--device BUS:ADDR] [--dvif] [--devinfo] [--no-pit] [--yes] [--out DIR] [--redact]` | Odin lecture seule |
+| `frp-diag mtp-info [--device BUS:ADDR] [--yes] [--out DIR] [--redact]` | MTP `GetDeviceInfo` uniquement, hors session |
 | `frp-diag replay transcript.json [options probe]` | Aucune |
+| `frp-diag replay-mtp transcript.json` | Aucune |
 | `frp-diag parse-pit fichier.pit [--json]` | Aucune |
 
 Mise en place Linux et passage en mode Download : [docs/linux-setup.md](docs/linux-setup.md).

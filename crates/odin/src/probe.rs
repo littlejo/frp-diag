@@ -51,6 +51,8 @@ pub struct ProbeResult {
     pub handshake_ok: bool,
     pub dvif: Option<Dvif>,
     pub session: Option<SessionInfo>,
+    /// Version de protocole annoncée dans BeginSession.
+    pub announced_protocol: Option<u32>,
     #[serde(skip)]
     pub pit_raw: Option<Vec<u8>>,
     #[serde(skip)]
@@ -100,7 +102,10 @@ pub fn probe<T: Transport>(transport: T, opts: &ProbeOptions) -> ProbeResult {
         )
     });
     match r {
-        Ok(s) => res.session = Some(s),
+        Ok(s) => {
+            res.session = Some(s);
+            res.announced_protocol = Some(opts.protocol_version);
+        }
         Err(_) => return res,
     }
 

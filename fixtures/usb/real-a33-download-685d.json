@@ -1,0 +1,27 @@
+{
+  "_comment": "CAPTURE RÉELLE Galaxy A33 SM-A336B, 2026-12-03 (n° de série masqué)",
+  "bus": "003",
+  "address": 11,
+  "vendor_id": 1256,
+  "product_id": 26717,
+  "device_version": 539,
+  "manufacturer": "SAMSUNG",
+  "product": "SAMSUNG USB",
+  "serial": null,
+  "interfaces": [
+    {
+      "number": 0,
+      "class": 2,
+      "subclass": 2,
+      "protocol": 1,
+      "name": null
+    },
+    {
+      "number": 1,
+      "class": 10,
+      "subclass": 0,
+      "protocol": 0,
+      "name": "SAMSUNG"
+    }
+  ]
+}

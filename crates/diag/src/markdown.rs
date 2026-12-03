@@ -29,6 +29,30 @@ pub fn render_markdown(r: &Report) -> String {
         let _ = writeln!(s, "- Identifiants uniques masqués");
     }
 
+    let _ = writeln!(s, "\n## Identité\n\n| Champ | Valeur | Source |\n|---|---|---|");
+    let id = &r.identity;
+    for (k, v) in [
+        ("Fabricant", &id.manufacturer),
+        ("Modèle", &id.model),
+        ("Build installé", &id.build),
+        ("CSC", &id.csc),
+        ("Protocole Odin", &id.odin_protocol),
+    ] {
+        match v {
+            Some(v) => {
+                let _ = writeln!(s, "| {k} | {} | {} |", cell(&v.value), v.source);
+            }
+            None => {
+                let _ = writeln!(s, "| {k} | — | non disponible dans ce mode |");
+            }
+        }
+    }
+    let _ = writeln!(
+        s,
+        "\nNon disponibles par USB : version d'Android (en-tête du Recovery) et état des verrous \
+         FRP / OEM / KnoxGuard (écran du mode Download)."
+    );
+
     let _ = writeln!(s, "\n## Constats\n");
     for f in &r.findings {
         let _ = writeln!(s, "- {} `{}` — {}", certainty(f.certainty), f.topic, f.text);
@@ -147,6 +171,36 @@ pub fn render_markdown(r: &Report) -> String {
         } else if let Some(e) = &o.pit_error {
             let _ = writeln!(s, "\n### PIT\n\nErreur de parsing : {e}");
         }
+    }
+
+    if let Some(m) = &r.mtp {
+        let _ = writeln!(s, "## MTP GetDeviceInfo ({})\n", m.device.usb_id());
+        match &m.probe.info {
+            Some(i) => {
+                let _ = writeln!(s, "| Champ | Valeur |\n|---|---|");
+                for (k, v) in [
+                    ("Manufacturer", i.manufacturer.clone()),
+                    ("Model", i.model.clone()),
+                    ("DeviceVersion", i.device_version.clone()),
+                    ("SerialNumber", i.serial_number.clone()),
+                    ("StandardVersion", i.standard_version.to_string()),
+                    ("VendorExtensionID", format!("0x{:08x}", i.vendor_extension_id)),
+                    ("VendorExtensionDesc", i.vendor_extension_desc.clone()),
+                    ("FunctionalMode", format!("0x{:04x}", i.functional_mode)),
+                ] {
+                    let _ = writeln!(s, "| {k} | {} |", cell(&v));
+                }
+                let hex = |v: &[u16]| v.iter().map(|x| format!("{x:04x}")).collect::<Vec<_>>().join(" ");
+                let _ = writeln!(s, "\n- Opérations : `{}`", hex(&i.operations_supported));
+                let _ = writeln!(s, "- Événements : `{}`", hex(&i.events_supported));
+                let _ = writeln!(s, "- Propriétés : `{}`", hex(&i.device_properties_supported));
+                let _ = writeln!(s, "- Formats lus : `{}`", hex(&i.playback_formats));
+            }
+            None => {
+                let _ = writeln!(s, "Échec : {}", m.probe.error.as_deref().unwrap_or("?"));
+            }
+        }
+        let _ = writeln!(s);
     }
 
     let _ = writeln!(s, "\n## Commandes envoyées à l'appareil\n");

@@ -6,9 +6,15 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-/// Réponse `DVIF`, format documenté :
-/// `@#MODEL=…;VENDOR=…;FWVER=…;SALES=…;VER=…;DID=…;RAND=…;TMU_TEMP=…@#`
+/// Réponse `DVIF`.
+///
+/// Format samsung-docs : `@#MODEL=…;VENDOR=…;FWVER=…;SALES=…;VER=…;DID=…;RAND=…;TMU_TEMP=…@#`
 /// suivi éventuellement de `@#UN=…;CAPA=…;PRODUCT=…@#`.
+///
+/// Observé sur SM-A336B (bootloader A336BXXU4CWB2) : un seul segment, champs mêlés, `;` final,
+/// pas de `RAND`, champs supplémentaires `PROV` et `NAD_TEMP`, et `VENDOR` = fabricant du
+/// stockage (`SKhynix`), pas du SoC :
+/// `@#MODEL=…;UN=…;CAPA=128;VENDOR=SKhynix;FWVER=0001;PRODUCT=…;PROV=PASS;SALES=EUX;VER=…;DID=…;TMU_TEMP=32;NAD_TEMP=40;@#`
 #[derive(Debug, Clone, Serialize)]
 pub struct Dvif {
     pub fields: BTreeMap<String, String>,
@@ -123,6 +129,23 @@ mod tests {
         assert_eq!(d.fields["VER"], "A336BXXUDGYI3");
         assert_eq!(d.fields["CAPA"], "128");
         assert_eq!(d.fields.len(), 11);
+    }
+
+    #[test]
+    fn dvif_real_a33_format() {
+        // Réponse réelle d'un SM-A336B, identifiants UN et DID masqués.
+        let d = parse_dvif(
+            "@#MODEL=SM-A336B;UN=REDACTEDREDACTED0000;CAPA=128;VENDOR=SKhynix;FWVER=0001;\
+             PRODUCT=H9HQ15AECMBDAR;PROV=PASS;SALES=EUX;VER=A336BXXU4CWB2;DID=REDACTED;\
+             TMU_TEMP=32;NAD_TEMP=40;@#",
+        );
+        assert_eq!(d.fields.len(), 12);
+        assert_eq!(d.fields["MODEL"], "SM-A336B");
+        assert_eq!(d.fields["VENDOR"], "SKhynix");
+        assert_eq!(d.fields["CAPA"], "128");
+        assert_eq!(d.fields["PROV"], "PASS");
+        assert_eq!(d.fields["NAD_TEMP"], "40");
+        assert!(!d.fields.contains_key("RAND"));
     }
 
     #[test]

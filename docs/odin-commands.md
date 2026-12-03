@@ -21,7 +21,7 @@ réponses de **8 octets** (`u32 type`, `u32 valeur`), type `0xFF` = échec. Litt
 | PIT dump block | `0x65/0x02` + index → 500 o | ✔ | ✔ | ✔ | Vérifié | Lecture |
 | PIT dump end | `0x65/0x03` | ✔ | ✔ | ✔ | Vérifié | Aucun |
 | EndSession | `0x67/0x00` | ✔ | ✔ `EndSession(false)` | ✔ | Vérifié | Ferme la session, **pas de reboot** |
-| DVIF | `DVIF` (texte, pré-handshake) | ✔ | ✘ | ✘ | **Expérimental** (`--dvif`) | Lecture (supposée) |
+| DVIF | `DVIF` (texte, pré-handshake) | ✔ | ✘ | ✘ | **Vérifié sur SM-A336B** (`--dvif`, opt-in) | Lecture ; handshake et session normaux ensuite |
 | Devinfo | `0x69/0x00`, `0x69/0x01`, `0x69/0x02` | ✔ | ✘ | ✘ | **Expérimental** (`--devinfo`) | Lecture (supposée) |
 
 frp-diag **n'envoie pas** `0x64/0x05` (Set File Part Size), que Heimdall et Thor envoient après
@@ -65,10 +65,17 @@ requête encodable n'y correspond.
    bootloader. frp-diag utilise 4 par défaut (`--protocol-version` pour changer).
 4. **En-tête PIT octets 24‑28** : « reserved u32 » (SD) / `luCount` u16 (HG).
 5. **DVIF et 0x69** : uniquement dans SD, aucune implémentation publique trouvée dans HG ni TH.
+6. **Format DVIF réel ≠ SD** (SM-A336B, bootloader A336BXXU4CWB2, 2026-12-03) : un seul segment
+   `@#…;@#` de 184 octets (champs stockage `UN`/`CAPA`/`PRODUCT` mêlés au reste, `;` final),
+   pas de `RAND`, champs non documentés `PROV=PASS` et `NAD_TEMP`, et `VENDOR` désigne le
+   fabricant du stockage (`SKhynix`), pas celui du SoC. `MODEL`, `SALES` et `VER` concordent avec
+   l'écran Download, le bloc signataire PIT et l'empreinte du Recovery.
+7. **BeginSession** : version 4 annoncée, réponse `0x00038000` → bootloader en protocole **v3**,
+   LZ4 accepté (même valeur dans les deux sessions réelles).
 
 ## Ce qu'Odin n'expose pas
 
-Aucune commande documentée ne renvoie les lignes de l'écran Download (`FRP LOCK`, `OEM LOCK`,
-`KG STATE`, `WARRANTY VOID`, `RP SWREV`). Elles doivent être relevées à l'écran.
+Aucune commande documentée ne renvoie `FRP LOCK`, `OEM LOCK`, `KG STATE`, `WARRANTY VOID` ni
+`RP SWREV` (DVIF non plus). Elles doivent être relevées à l'écran Download.
 Le champ `KillSwitchMagic` du bloc signataire de la PIT (`frp`/`ral`) décrit le type de verrou prévu
 par le build, **pas** son état courant.

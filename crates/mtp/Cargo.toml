@@ -1,0 +1,14 @@
+[package]
+name = "frp-mtp"
+description = "Client MTP/PTP en lecture seule (GetDeviceInfo uniquement)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+frp-transport = { path = "../transport" }
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

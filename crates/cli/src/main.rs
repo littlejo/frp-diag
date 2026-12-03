@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
-use frp_detect::DeviceMode;
-use frp_diag_core::{OdinSection, Report, render_markdown};
+use frp_detect::{Detection, DeviceMode, InterfaceKind};
+use frp_diag_core::{MtpSection, OdinSection, Report, render_markdown};
 use frp_odin::packet::{DEFAULT_PROTOCOL_VERSION, Request};
 use frp_odin::{ProbeOptions, probe};
 use frp_transport::{Recorder, ReplayTransport, UsbBulkTransport};
@@ -52,6 +52,33 @@ enum Cmd {
         #[command(flatten)]
         out: OutArgs,
     },
+    /// Identifie l'appareil automatiquement : MTP si Android est démarré, Odin (PIT) en mode Download.
+    Identify {
+        /// Appareil cible « BUS:ADRESSE » (obligatoire si plusieurs candidats).
+        #[arg(long)]
+        device: Option<String>,
+        /// En mode Download, ajoute DVIF (vérifié sur SM-A336B uniquement).
+        #[arg(long)]
+        dvif: bool,
+        /// Ne pas demander de confirmation.
+        #[arg(long)]
+        yes: bool,
+        #[command(flatten)]
+        out: OutArgs,
+    },
+    /// Interroge un appareil Android démarré via MTP GetDeviceInfo (lecture seule, hors session).
+    MtpInfo {
+        /// Appareil cible « BUS:ADRESSE » (obligatoire si plusieurs candidats).
+        #[arg(long)]
+        device: Option<String>,
+        /// Ne pas demander de confirmation.
+        #[arg(long)]
+        yes: bool,
+        #[command(flatten)]
+        out: OutArgs,
+    },
+    /// Rejoue un transcript MTP enregistré (aucun appareil nécessaire).
+    ReplayMtp { transcript: PathBuf },
     /// Rejoue un transcript enregistré (aucun appareil nécessaire).
     Replay {
         transcript: PathBuf,
@@ -117,6 +144,9 @@ fn main() -> ExitCode {
         Cmd::List { all, json } => cmd_list(all, json),
         Cmd::Report { out } => cmd_report(&out),
         Cmd::Probe { device, opts, yes, out } => cmd_probe(device.as_deref(), &opts, yes, &out),
+        Cmd::Identify { device, dvif, yes, out } => cmd_identify(device.as_deref(), dvif, yes, &out),
+        Cmd::MtpInfo { device, yes, out } => cmd_mtp_info(device.as_deref(), yes, &out),
+        Cmd::ReplayMtp { transcript } => cmd_replay_mtp(&transcript),
         Cmd::Replay { transcript, opts } => cmd_replay(&transcript, &opts),
         Cmd::ParsePit { file, json } => cmd_parse_pit(&file, json),
     };
@@ -230,62 +260,92 @@ fn confirm() -> io::Result<bool> {
     Ok(matches!(line.trim().to_lowercase().as_str(), "o" | "oui" | "y" | "yes"))
 }
 
-fn cmd_probe(device: Option<&str>, args: &ProbeArgs, yes: bool, out: &OutArgs) -> Res {
+type Selected = (nusb::DeviceInfo, Detection, Vec<Detection>);
+
+/// Sélectionne l'appareil cible : `--device BUS:ADRESSE`, sinon l'unique
+/// appareil accepté par `accept`.
+fn select_device(
+    device: Option<&str>,
+    accept: fn(&Detection) -> bool,
+    none: &str,
+) -> Result<Selected, Box<dyn std::error::Error>> {
     let found = frp_detect::scan(false)?;
-    let all_detections: Vec<_> = found.iter().map(|(_, d)| d.clone()).collect();
+    let all: Vec<_> = found.iter().map(|(_, d)| d.clone()).collect();
     let mut candidates: Vec<_> = found
         .into_iter()
         .filter(|(_, d)| match device {
             Some(sel) => format!("{}:{}", d.device.bus, d.device.address) == sel,
-            None => d.mode == DeviceMode::OdinDownload,
+            None => accept(d),
         })
         .collect();
     let (info, detection) = match candidates.len() {
         0 => {
             return Err(match device {
                 Some(sel) => format!("aucun appareil {sel}").into(),
-                None => "aucun appareil en mode Download détecté (voir `frp-diag list`, docs/linux-setup.md)".into(),
+                None => none.into(),
             });
         }
         1 => candidates.remove(0),
         _ => return Err("plusieurs appareils candidats : préciser --device BUS:ADRESSE".into()),
     };
-    if detection.mode != DeviceMode::OdinDownload {
+    if !accept(&detection) {
         return Err(format!(
-            "{} n'est pas en mode Download ({:?}) : refus d'envoyer des commandes Odin",
+            "{} : mode {:?} non pris en charge par cette commande, refus",
             detection.device.usb_id(),
             detection.mode
         )
         .into());
     }
-
-    let opts = args.to_options();
     println!(
-        "Appareil : {} (bus {} adresse {})",
+        "Appareil : {} (bus {} adresse {}, mode {:?})",
         detection.device.usb_id(),
         detection.device.bus,
-        detection.device.address
+        detection.device.address,
+        detection.mode
     );
+    Ok((info, detection, all))
+}
+
+fn is_download(d: &Detection) -> bool {
+    d.mode == DeviceMode::OdinDownload
+}
+
+fn has_mtp(d: &Detection) -> bool {
+    d.has(InterfaceKind::Mtp)
+}
+
+fn ask(plan: &[String], yes: bool) -> io::Result<bool> {
     println!("Commandes qui seront envoyées (lecture seule, aucune écriture en mémoire flash) :");
-    for (i, c) in planned_commands(&opts).iter().enumerate() {
+    for (i, c) in plan.iter().enumerate() {
         println!("  {}. {c}", i + 1);
     }
-    if !yes && !confirm()? {
-        println!("Annulé, rien n'a été envoyé.");
-        return Ok(());
+    if yes || confirm()? {
+        return Ok(true);
     }
+    println!("Annulé, rien n'a été envoyé.");
+    Ok(false)
+}
 
-    let usb = UsbBulkTransport::open(&info)?;
+const MTP_PLAN: &str = "MTP GetDeviceInfo 0x1001 sur l'interface 06/01/01, hors session (TransactionID 0)";
+
+/// Session Odin enregistrée ; renvoie la section de rapport et le transcript.
+fn run_odin(
+    info: &nusb::DeviceInfo,
+    d: &Detection,
+    opts: &ProbeOptions,
+    dir: &Path,
+) -> Result<(OdinSection, Vec<u8>), Box<dyn std::error::Error>> {
+    let usb = UsbBulkTransport::open(info)?;
     println!(
         "Interface {} ouverte (IN 0x{:02x}, OUT 0x{:02x})",
         usb.interface_number, usb.ep_in_addr, usb.ep_out_addr
     );
     let mut rec = Recorder::new(usb);
-    let result = probe(&mut rec, &opts);
+    let result = probe(&mut rec, opts);
     rec.transcript.comment = Some(format!(
         "{} {} — options dvif={} devinfo={} pit={} proto={}",
         frp_diag_core::utc_now(),
-        detection.device.usb_id(),
+        d.device.usb_id(),
         opts.dvif,
         opts.devinfo,
         opts.pit,
@@ -300,19 +360,130 @@ fn cmd_probe(device: Option<&str>, args: &ProbeArgs, yes: bool, out: &OutArgs) -
     if result.session_closed {
         println!("\nL'appareil reste en mode Download. Pour en sortir : Vol− + Power ~7 s.");
     }
+    Ok((
+        build_odin_section(d.device.clone(), result, dir.join("pit.bin")),
+        transcript,
+    ))
+}
 
-    let dir = out.dir();
-    let odin = build_odin_section(detection.device.clone(), result, dir.join("pit.bin"));
+/// Session MTP enregistrée ; renvoie la section de rapport et le transcript.
+fn run_mtp(info: &nusb::DeviceInfo, d: &Detection) -> Result<(MtpSection, Vec<u8>), Box<dyn std::error::Error>> {
+    let usb = UsbBulkTransport::open_mtp(info).map_err(|e| {
+        format!(
+            "{e}\n  (sous GNOME, gvfs monte le téléphone : `gio mount -l`, `gio mount -u mtp://…`, `pkill gvfsd-mtp`)"
+        )
+    })?;
+    println!(
+        "Interface {} ouverte (IN 0x{:02x}, OUT 0x{:02x})",
+        usb.interface_number, usb.ep_in_addr, usb.ep_out_addr
+    );
+    let mut rec = Recorder::new(usb);
+    let result = frp_mtp::get_device_info(&mut rec);
+    rec.transcript.comment = Some(format!(
+        "{} {} — MTP GetDeviceInfo",
+        frp_diag_core::utc_now(),
+        d.device.usb_id()
+    ));
+    let transcript = serde_json::to_vec_pretty(&rec.transcript)?;
+    drop(rec);
+
+    match (&result.info, &result.error) {
+        (Some(i), _) => println!(
+            "  ✔ GetDeviceInfo — {} / {} / {}",
+            i.manufacturer, i.model, i.device_version
+        ),
+        (_, Some(e)) => println!("  ✘ GetDeviceInfo — {e}"),
+        _ => {}
+    }
+    Ok((
+        MtpSection {
+            device: d.device.clone(),
+            probe: result,
+        },
+        transcript,
+    ))
+}
+
+fn save(
+    report: Report,
+    out: &OutArgs,
+    dir: &Path,
+    odin_transcript: Option<&[u8]>,
+    mtp_transcript: Option<&[u8]>,
+) -> Res {
+    let pit_raw = report.odin.as_ref().and_then(|o| o.probe.pit_raw.clone());
     let mut extra: Vec<(&str, &[u8])> = vec![];
-    let pit_raw = odin.probe.pit_raw.clone();
     if let Some(p) = &pit_raw {
         extra.push(("pit.bin", p));
     }
-    // Le transcript contient les octets bruts (n° de série inclus) : non écrit en mode --redact.
+    // Les transcripts contiennent les octets bruts (identifiants inclus) : non écrits en mode --redact.
     if !out.redact {
-        extra.push(("transcript.json", &transcript));
+        if let Some(t) = odin_transcript {
+            extra.push(("transcript.json", t));
+        }
+        if let Some(t) = mtp_transcript {
+            extra.push(("transcript-mtp.json", t));
+        }
     }
-    write_report(Report::new(all_detections, Some(odin)), &dir, out.redact, &extra)
+    write_report(report, dir, out.redact, &extra)
+}
+
+fn cmd_probe(device: Option<&str>, args: &ProbeArgs, yes: bool, out: &OutArgs) -> Res {
+    let (info, d, all) = select_device(
+        device,
+        is_download,
+        "aucun appareil en mode Download détecté (voir `frp-diag list`, docs/linux-setup.md)",
+    )?;
+    let opts = args.to_options();
+    if !ask(&planned_commands(&opts), yes)? {
+        return Ok(());
+    }
+    let dir = out.dir();
+    let (odin, t) = run_odin(&info, &d, &opts, &dir)?;
+    save(Report::new(all, Some(odin)), out, &dir, Some(&t), None)
+}
+
+fn cmd_mtp_info(device: Option<&str>, yes: bool, out: &OutArgs) -> Res {
+    let (info, d, all) = select_device(
+        device,
+        has_mtp,
+        "aucun appareil exposant une interface MTP (téléphone démarré, câble de données ?)",
+    )?;
+    if !ask(&[MTP_PLAN.into()], yes)? {
+        return Ok(());
+    }
+    let (mtp, t) = run_mtp(&info, &d)?;
+    save(Report::new(all, None).with_mtp(mtp), out, &out.dir(), None, Some(&t))
+}
+
+/// Identification automatique : MTP si Android est démarré, Odin si le
+/// téléphone est en mode Download. Aucune commande dans les autres modes.
+fn cmd_identify(device: Option<&str>, dvif: bool, yes: bool, out: &OutArgs) -> Res {
+    let (info, d, all) = select_device(
+        device,
+        |d| is_download(d) || has_mtp(d),
+        "aucun appareil identifiable : démarrer le téléphone (MTP) ou le passer en mode Download",
+    )?;
+    if is_download(&d) {
+        let opts = ProbeOptions {
+            dvif,
+            ..Default::default()
+        };
+        if !ask(&planned_commands(&opts), yes)? {
+            return Ok(());
+        }
+        let dir = out.dir();
+        let (odin, t) = run_odin(&info, &d, &opts, &dir)?;
+        return save(Report::new(all, Some(odin)), out, &dir, Some(&t), None);
+    }
+    if dvif {
+        println!("(--dvif ignoré : l'appareil n'est pas en mode Download)");
+    }
+    if !ask(&[MTP_PLAN.into()], yes)? {
+        return Ok(());
+    }
+    let (mtp, t) = run_mtp(&info, &d)?;
+    save(Report::new(all, None).with_mtp(mtp), out, &out.dir(), None, Some(&t))
 }
 
 fn build_odin_section(
@@ -335,6 +506,26 @@ fn build_odin_section(
         pit_error,
         pit_file,
     }
+}
+
+fn cmd_replay_mtp(path: &Path) -> Res {
+    let mut t = ReplayTransport::from_json(&fs::read_to_string(path)?)?;
+    let r = frp_mtp::get_device_info(&mut t);
+    match (&r.info, &r.error) {
+        (Some(i), _) => println!(
+            "✔ {} / {} / {} ({} opérations)",
+            i.manufacturer,
+            i.model,
+            i.device_version,
+            i.operations_supported.len()
+        ),
+        (_, Some(e)) => println!("✘ {e}"),
+        _ => {}
+    }
+    if !t.is_finished() {
+        println!("(transcript non entièrement consommé)");
+    }
+    Ok(())
 }
 
 fn cmd_replay(path: &Path, args: &ProbeArgs) -> Res {

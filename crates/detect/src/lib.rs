@@ -272,3 +272,32 @@ mod tests {
         assert_eq!(classify_interface(&i), InterfaceKind::Mtp);
     }
 }
+
+#[cfg(test)]
+mod real_captures {
+    use super::*;
+
+    fn load(json: &str) -> UsbDeviceSnapshot {
+        serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn real_a33_android_setup_wizard() {
+        let d = classify(&load(include_str!("../../../fixtures/usb/real-a33-android-6860.json")));
+        assert_eq!(d.mode, DeviceMode::Mtp);
+        assert!(d.has(InterfaceKind::CdcAcm));
+        assert!(!d.has(InterfaceKind::Adb));
+    }
+
+    #[test]
+    fn real_a33_download_mode() {
+        let s = load(include_str!("../../../fixtures/usb/real-a33-download-685d.json"));
+        assert_eq!(s.usb_id(), "04e8:685d");
+        let d = classify(&s);
+        assert_eq!(d.mode, DeviceMode::OdinDownload);
+        assert_eq!(
+            d.interfaces,
+            vec![(0, InterfaceKind::CdcAcm), (1, InterfaceKind::CdcData)]
+        );
+    }
+}

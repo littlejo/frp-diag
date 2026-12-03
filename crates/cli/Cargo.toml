@@ -14,6 +14,7 @@ frp-transport = { path = "../transport" }
 frp-detect = { path = "../detect" }
 frp-odin = { path = "../odin" }
 frp-pit = { path = "../pit" }
+frp-mtp = { path = "../mtp" }
 frp-diag-core = { path = "../diag" }
 nusb.workspace = true
 clap.workspace = true

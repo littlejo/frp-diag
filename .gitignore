@@ -2,3 +2,4 @@
 /reports
 *.pit
 !fixtures/**/*.pit
+/captures

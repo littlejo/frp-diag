@@ -39,6 +39,83 @@ pub struct OdinSection {
     pub pit_file: Option<String>,
 }
 
+/// Valeur accompagnée de sa source.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Sourced {
+    pub value: String,
+    pub source: &'static str,
+}
+
+/// Identité consolidée de l'appareil. Pour chaque champ, la source la plus
+/// fiable disponible l'emporte :
+/// - modèle : DVIF `MODEL` > MTP `Model` > bloc signataire PIT ;
+/// - build installé : DVIF `VER` > MTP `DeviceVersion` (répondeur Samsung) >
+///   version de la PIT (peut dater d'un firmware antérieur) ;
+/// - CSC : DVIF `SALES`.
+///
+/// La version d'Android et l'état des verrous (FRP, OEM, KnoxGuard) ne sont
+/// disponibles par aucune des commandes utilisées.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Identity {
+    pub manufacturer: Option<Sourced>,
+    pub model: Option<Sourced>,
+    pub build: Option<Sourced>,
+    pub csc: Option<Sourced>,
+    pub odin_protocol: Option<Sourced>,
+}
+
+pub fn identity(r: &Report) -> Identity {
+    fn pick(c: &[(Option<String>, &'static str)]) -> Option<Sourced> {
+        c.iter().find_map(|(v, src)| {
+            v.as_ref().filter(|v| !v.is_empty()).map(|v| Sourced {
+                value: v.clone(),
+                source: src,
+            })
+        })
+    }
+    let dvif = r.odin.as_ref().and_then(|o| o.probe.dvif.as_ref());
+    let dv = |k: &str| dvif.and_then(|d| d.fields.get(k).cloned());
+    let mtp = r.mtp.as_ref().and_then(|m| m.probe.info.as_ref());
+    let signer = r
+        .odin
+        .as_ref()
+        .and_then(|o| o.pit.as_ref())
+        .and_then(|p| p.signer.as_ref());
+    // « SM-A336B_EUR_XX_EKEY0 » → « SM-A336B »
+    let pit_model = signer.map(|s| s.model_name.split('_').next().unwrap_or_default().to_string());
+    // Le répondeur AOSP renvoie « 1.0 » : on ne retient DeviceVersion que s'il ressemble à un build Samsung.
+    let mtp_build = mtp
+        .map(|i| i.device_version.clone())
+        .filter(|v| firmware::parse(v).is_some());
+    Identity {
+        manufacturer: pick(&[(mtp.map(|i| i.manufacturer.clone()), "MTP Manufacturer")]),
+        model: pick(&[
+            (dv("MODEL"), "DVIF MODEL"),
+            (mtp.map(|i| i.model.clone()), "MTP Model"),
+            (pit_model, "bloc signataire PIT"),
+        ]),
+        build: pick(&[
+            (dv("VER"), "DVIF VER"),
+            (mtp_build, "MTP DeviceVersion"),
+            (
+                signer.map(|s| s.version_name.clone()),
+                "version de la PIT (peut différer du firmware installé)",
+            ),
+        ]),
+        csc: pick(&[(dv("SALES"), "DVIF SALES")]),
+        odin_protocol: r.odin.as_ref().and_then(|o| o.probe.session).map(|s| Sourced {
+            value: format!("v{}{}", s.protocol_version, if s.lz4_supported { " + LZ4" } else { "" }),
+            source: "Odin BeginSession",
+        }),
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct MtpSection {
+    pub device: UsbDeviceSnapshot,
+    pub probe: frp_mtp::MtpProbe,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Report {
     pub tool: String,
@@ -48,6 +125,8 @@ pub struct Report {
     pub commands_sent: Vec<String>,
     pub devices: Vec<Detection>,
     pub odin: Option<OdinSection>,
+    pub mtp: Option<MtpSection>,
+    pub identity: Identity,
     pub findings: Vec<Finding>,
     pub redacted: bool,
 }
@@ -65,11 +144,27 @@ impl Report {
             commands_sent,
             devices,
             odin,
+            mtp: None,
+            identity: Identity::default(),
             findings: Vec::new(),
             redacted: false,
         };
-        r.findings = findings(&r);
+        r.refresh();
         r
+    }
+
+    fn refresh(&mut self) {
+        self.identity = identity(self);
+        self.findings = findings(self);
+    }
+
+    /// Ajoute le résultat d'une interrogation MTP et recalcule les constats.
+    pub fn with_mtp(mut self, mtp: MtpSection) -> Self {
+        self.commands_sent
+            .push("MTP GetDeviceInfo 0x1001 (hors session)".into());
+        self.mtp = Some(mtp);
+        self.refresh();
+        self
     }
 
     /// Masque les identifiants uniques (n° de série, DID, UN, RAND).
@@ -77,6 +172,14 @@ impl Report {
         fn mask(s: &mut String) {
             let keep = s.chars().take(2).collect::<String>();
             *s = format!("{keep}…(masqué)");
+        }
+        if let Some(m) = self.mtp.as_mut() {
+            if let Some(s) = m.device.serial.as_mut() {
+                mask(s);
+            }
+            if let Some(i) = m.probe.info.as_mut() {
+                mask(&mut i.serial_number);
+            }
         }
         for d in &mut self.devices {
             if let Some(s) = d.device.serial.as_mut() {
@@ -133,6 +236,31 @@ fn findings(r: &Report) -> Vec<Finding> {
         add(Certainty::Observed, "usb", text);
     }
 
+    if let Some(m) = &r.mtp {
+        match (&m.probe.info, &m.probe.error) {
+            (Some(i), _) => {
+                add(
+                    Certainty::Observed,
+                    "mtp",
+                    format!(
+                        "MTP GetDeviceInfo : fabricant « {} », modèle « {} », DeviceVersion « {} », \
+                         {} opérations annoncées, extension « {} ».",
+                        i.manufacturer,
+                        i.model,
+                        i.device_version,
+                        i.operations_supported.len(),
+                        i.vendor_extension_desc
+                    ),
+                );
+                if let Some(fw) = firmware::parse(&i.device_version) {
+                    add(Certainty::Inferred, "firmware", describe_fw(&fw));
+                }
+            }
+            (None, Some(e)) => add(Certainty::Observed, "mtp", format!("MTP GetDeviceInfo a échoué : {e}")),
+            (None, None) => {}
+        }
+    }
+
     let Some(o) = &r.odin else { return f };
     if o.probe.handshake_ok {
         add(
@@ -142,15 +270,24 @@ fn findings(r: &Report) -> Vec<Finding> {
         );
     }
     if let Some(s) = &o.probe.session {
-        add(
-            Certainty::Observed,
-            "odin",
+        add(Certainty::Observed, "odin", {
+            // samsung-docs `Session.md` : le bootloader renvoie la version annoncée si elle est
+            // inférieure à la sienne, sinon sa propre version.
+            let announced = o.probe.announced_protocol;
+            let meaning = match announced {
+                Some(a) if u32::from(s.protocol_version) < a => {
+                    format!("inférieure à la version annoncée ({a}) : c'est la version du bootloader")
+                }
+                Some(a) => format!("égale à la version annoncée ({a}) : le bootloader supporte au moins celle-ci"),
+                None => "version annoncée inconnue".into(),
+            };
             format!(
-                "Protocole Odin négocié v{} (réponse brute 0x{:08x}). Si la valeur égale la version annoncée, \
-                 le bootloader supporte au moins cette version.",
-                s.protocol_version, s.raw
-            ),
-        );
+                "Protocole Odin v{} (réponse brute 0x{:08x}), {meaning}. LZ4 accepté : {}.",
+                s.protocol_version,
+                s.raw,
+                if s.lz4_supported { "oui" } else { "non" }
+            )
+        });
     }
 
     if let Some(dv) = &o.probe.dvif {
@@ -158,14 +295,22 @@ fn findings(r: &Report) -> Vec<Finding> {
             ("MODEL", "Modèle"),
             ("SALES", "Code région (CSC)"),
             ("VER", "Version de build"),
-            ("FWVER", "FWVER"),
+            ("FWVER", "FWVER (sens inconnu)"),
+            ("VENDOR", "Fabricant du stockage"),
+            ("PRODUCT", "Référence du stockage"),
+            ("CAPA", "Capacité du stockage (Go)"),
+            ("PROV", "PROV (sens inconnu)"),
         ] {
             if let Some(v) = dv.fields.get(k) {
                 add(Certainty::Observed, "dvif", format!("{label} (DVIF {k}) : {v}"));
             }
         }
         if let Some(fw) = dv.fields.get("VER").and_then(|v| firmware::parse(v)) {
-            add(Certainty::Inferred, "firmware", describe_fw(&fw));
+            add(
+                Certainty::Inferred,
+                "firmware",
+                format!("{} Firmware installé selon le bootloader (DVIF VER).", describe_fw(&fw)),
+            );
         }
     }
 
@@ -188,7 +333,15 @@ fn findings(r: &Report) -> Vec<Finding> {
                 ),
             );
             if let Some(fw) = firmware::parse(&s.version_name) {
-                add(Certainty::Inferred, "firmware", describe_fw(&fw));
+                add(
+                    Certainty::Inferred,
+                    "firmware",
+                    format!(
+                        "{} Version du firmware ayant fourni la PIT : à comparer avec BUILD VERSION \
+                         sur l'écran Download (firmware réellement installé).",
+                        describe_fw(&fw)
+                    ),
+                );
             }
             if !s.kill_switch_magic.is_empty() {
                 add(
@@ -244,7 +397,7 @@ fn findings(r: &Report) -> Vec<Finding> {
 
 fn describe_fw(fw: &firmware::FirmwareVersion) -> String {
     format!(
-        "Firmware {} : modèle {}, révision bootloader {} (anti-rollback), lettre OS « {} », {}.",
+        "Firmware {} : modèle {}, révision bootloader {} (anti-rollback), lettre de branche « {} » (ne donne pas la version d'Android), {}.",
         fw.raw,
         fw.model,
         fw.bootloader_revision,
@@ -361,6 +514,74 @@ mod tests {
         assert!(md.contains("| PERSISTENT |"));
         let json = serde_json::to_string(&r).unwrap();
         assert!(json.contains("\"read_only\":true"));
+    }
+
+    fn mtp_section(version: &str) -> MtpSection {
+        let raw = frp_mtp::testutil::device_info("SM-A336B", version, "SERIAL");
+        let probe = frp_mtp::MtpProbe {
+            info: Some(frp_mtp::parse_device_info(&raw).unwrap()),
+            response_code: Some(0x2001),
+            ..Default::default()
+        };
+        MtpSection {
+            device: download_device(),
+            probe,
+        }
+    }
+
+    #[test]
+    fn identity_from_samsung_mtp() {
+        let r = Report::new(vec![], None).with_mtp(mtp_section("A336BXXU4CWB2"));
+        let id = &r.identity;
+        assert_eq!(id.model.as_ref().unwrap().value, "SM-A336B");
+        assert_eq!(
+            id.build.as_ref().unwrap(),
+            &Sourced {
+                value: "A336BXXU4CWB2".into(),
+                source: "MTP DeviceVersion"
+            }
+        );
+        assert!(id.csc.is_none());
+        assert!(r.commands_sent.iter().any(|c| c.contains("GetDeviceInfo")));
+    }
+
+    #[test]
+    fn identity_ignores_aosp_device_version() {
+        let r = Report::new(vec![], None).with_mtp(mtp_section("1.0"));
+        assert!(r.identity.build.is_none());
+    }
+
+    #[test]
+    fn identity_prefers_dvif_over_pit() {
+        let pit = frp_pit::parse(&frp_pit::testutil::sample()).unwrap();
+        let mut probe = ProbeResult {
+            handshake_ok: true,
+            ..Default::default()
+        };
+        let odin = |probe: ProbeResult| OdinSection {
+            device: download_device(),
+            probe,
+            pit: Some(pit.clone()),
+            pit_error: None,
+            pit_file: None,
+        };
+        let r = Report::new(vec![], Some(odin(probe.clone())));
+        assert_eq!(r.identity.model.as_ref().unwrap().source, "bloc signataire PIT");
+        assert!(r.identity.build.as_ref().unwrap().source.contains("PIT"));
+
+        probe.dvif = Some(frp_odin::info::parse_dvif(
+            "@#MODEL=SM-A336B;SALES=EUX;VER=A336BXXU4CWB2;@#",
+        ));
+        let r = Report::new(vec![], Some(odin(probe)));
+        assert_eq!(
+            r.identity.model.as_ref().unwrap(),
+            &Sourced {
+                value: "SM-A336B".into(),
+                source: "DVIF MODEL"
+            }
+        );
+        assert_eq!(r.identity.build.as_ref().unwrap().source, "DVIF VER");
+        assert_eq!(r.identity.csc.as_ref().unwrap().value, "EUX");
     }
 
     #[test]

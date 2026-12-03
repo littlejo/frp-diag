@@ -40,7 +40,10 @@ fn replay_all_recorded_sessions() {
         let r = probe(&mut t, &opts);
         assert!(r.handshake_ok, "{}: handshake", path.display());
         if opts.pit {
-            let raw = r.pit_raw.as_deref().unwrap_or_else(|| panic!("{}: PIT absente", path.display()));
+            let raw = r
+                .pit_raw
+                .as_deref()
+                .unwrap_or_else(|| panic!("{}: PIT absente", path.display()));
             frp_pit::parse(raw).unwrap_or_else(|e| panic!("{}: PIT invalide : {e}", path.display()));
         }
         assert!(t.is_finished(), "{}: transcript non entièrement rejoué", path.display());

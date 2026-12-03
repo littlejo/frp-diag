@@ -14,7 +14,7 @@ pub enum UsbOpenError {
     Open(nusb::Error),
     #[error("lecture de la configuration USB impossible : {0}")]
     Config(String),
-    #[error("aucune interface CDC Data (classe 0x0A) avec deux endpoints bulk")]
+    #[error("aucune interface de la classe attendue avec deux endpoints bulk")]
     NoBulkInterface,
     #[error("impossible de réserver l'interface {iface} : {err}")]
     Claim { iface: u8, err: nusb::Error },
@@ -40,8 +40,20 @@ impl UsbBulkTransport {
     /// Ouvre la première interface de classe CDC Data (0x0A) possédant un
     /// endpoint bulk IN et un bulk OUT — c'est ainsi que Heimdall
     /// (`BridgeManager::FindDeviceInterface`) et Thor (`Linux.Initialize`)
-    /// trouvent l'interface Odin.
+    /// trouvent l'interface Odin. À n'utiliser qu'en mode Download : en mode
+    /// Android, l'interface CDC Data est le port modem.
     pub fn open(info: &nusb::DeviceInfo) -> Result<Self, UsbOpenError> {
+        Self::open_class(info, (0x0a, None, None))
+    }
+
+    /// Ouvre l'interface MTP/PTP (Still Image, 06/01/01).
+    pub fn open_mtp(info: &nusb::DeviceInfo) -> Result<Self, UsbOpenError> {
+        Self::open_class(info, (0x06, Some(0x01), Some(0x01)))
+    }
+
+    /// Ouvre la première interface dont (classe, sous-classe, protocole)
+    /// correspond et qui possède un endpoint bulk IN et un bulk OUT.
+    fn open_class(info: &nusb::DeviceInfo, want: (u8, Option<u8>, Option<u8>)) -> Result<Self, UsbOpenError> {
         let device = info.open().wait().map_err(UsbOpenError::Open)?;
         let config = device
             .active_configuration()
@@ -50,7 +62,11 @@ impl UsbBulkTransport {
         let mut found = None;
         for iface in config.interfaces() {
             for alt in iface.alt_settings() {
-                if alt.class() != 0x0a {
+                let (class, sub, proto) = want;
+                if alt.class() != class
+                    || sub.is_some_and(|v| alt.subclass() != v)
+                    || proto.is_some_and(|v| alt.protocol() != v)
+                {
                     continue;
                 }
                 let mut ep_in = None;

@@ -15,7 +15,8 @@ pub struct FirmwareVersion {
     pub build_type: char,
     /// Révision anti-rollback du bootloader (« binary bit ») : 1‑9 puis A=10…
     pub bootloader_revision: u32,
-    /// Lettre de version majeure de One UI / Android (relative au modèle).
+    /// Lettre de branche logicielle. Ne correspond PAS à la version d'Android :
+    /// un A33 en `A336BXXU4CWB2` (lettre C) est sous Android 12 (empreinte recovery).
     pub os_letter: char,
     pub year: Option<u32>,
     pub month: Option<u32>,
